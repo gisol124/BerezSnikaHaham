@@ -34,7 +34,17 @@
     <!-- ===== Main content ===== -->
     <main class="flex-grow-1 container py-5">
         <h1 class="text-center mb-2">Device Stats</h1>
-        <p class="text-center text-muted mb-4">Live data from our station. Waiting for the database connection.</p>
+        <p class="text-center text-muted mb-3" id="statusText">Live data from our station.</p>
+
+        <!-- Shown only when the user is NOT logged in (d-none = hidden) -->
+        <div class="alert alert-warning text-center d-none" id="loginNotice">
+            Please <a href="login.html" class="alert-link">login</a> to see the live data.
+        </div>
+
+        <!-- Logout button, shown only when the user IS logged in -->
+        <div class="text-center mb-4">
+            <button class="btn btn-outline-danger btn-sm d-none" id="logoutBtn">Logout</button>
+        </div>
 
         <!-- 3 sensor cards. col-md-4 = 3 in a row on big screens, 1 under the other on phones -->
         <div class="row g-3 mb-4 text-center">
@@ -102,22 +112,22 @@
                     <tr>
                         <td>Flame sensor</td>
                         <td>Sends the DE10-Lite whether there is a flame or not</td>
-                        <td><span class="badge bg-secondary">No data</span></td>
+                        <td><span class="badge bg-secondary" id="flameStatus">No data</span></td>
                     </tr>
                     <tr>
                         <td>MQ2 gas sensor</td>
                         <td>Sends the DE10-Lite when it detects a high gas level</td>
-                        <td><span class="badge bg-secondary">No data</span></td>
+                        <td><span class="badge bg-secondary" id="gasStatus">No data</span></td>
                     </tr>
                     <tr>
                         <td>Analog water level sensor</td>
                         <td>Sends the DE10-Lite the water level</td>
-                        <td><span class="badge bg-secondary">No data</span></td>
+                        <td><span class="badge bg-secondary" id="waterStatus">No data</span></td>
                     </tr>
                     <tr>
                         <td>ESP-CAM</td>
                         <td>Films what the station sees and uploads it live to the website</td>
-                        <td><span class="badge bg-secondary">No data</span></td>
+                        <td><span class="badge bg-secondary" id="cameraStatus">No data</span></td>
                     </tr>
                 </tbody>
             </table>
@@ -130,34 +140,48 @@
 
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
 
-    <!-- 🔥 FIREBASE: when we connect Firebase, delete the comment start and end marks around the 3 script lines below -->
-    <!--
+    <!-- Firebase: the 3 scripts below load Firebase, then firebase.js starts it with our settings -->
     <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-app-compat.js"></script>
     <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-auth-compat.js"></script>
     <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-database-compat.js"></script>
-    -->
     <script src="firebase.js"></script>
 
     <script>
+        // Small helper: changes a badge in the table to "Has data" (green) or "No data" (gray)
+        function setBadge(id, hasData) {
+            const badge = document.getElementById(id);
+            badge.textContent = hasData ? "Has data" : "No data";
+            badge.className = hasData ? "badge bg-success" : "badge bg-secondary";
+        }
+
         // This function puts the data from the database on the page.
-        // Firebase will give it an object that looks like this:
+        // The database gives it an object that looks like this:
         // { flame: true/false, gas: true/false, waterLevel: 0-100, cameraUrl: "http://..." }
         function updateStats(data) {
             if (!data) return; // no data yet - leave the page as it is
 
             // Flame sensor
-            const flame = document.getElementById("flameValue");
-            flame.textContent = data.flame ? "Flame detected!" : "No flame";
-            flame.style.color = data.flame ? "red" : "";
+            if (data.flame !== undefined) {
+                const flame = document.getElementById("flameValue");
+                flame.textContent = data.flame ? "Flame detected!" : "No flame";
+                flame.style.color = data.flame ? "red" : "";
+            }
+            setBadge("flameStatus", data.flame !== undefined);
 
             // Gas sensor
-            const gas = document.getElementById("gasValue");
-            gas.textContent = data.gas ? "High gas level!" : "Normal";
-            gas.style.color = data.gas ? "red" : "";
+            if (data.gas !== undefined) {
+                const gas = document.getElementById("gasValue");
+                gas.textContent = data.gas ? "High gas level!" : "Normal";
+                gas.style.color = data.gas ? "red" : "";
+            }
+            setBadge("gasStatus", data.gas !== undefined);
 
             // Water level
-            document.getElementById("waterValue").textContent = data.waterLevel + "%";
-            document.getElementById("waterBar").style.width = data.waterLevel + "%";
+            if (data.waterLevel !== undefined) {
+                document.getElementById("waterValue").textContent = data.waterLevel + "%";
+                document.getElementById("waterBar").style.width = data.waterLevel + "%";
+            }
+            setBadge("waterStatus", data.waterLevel !== undefined);
 
             // Live camera
             if (data.cameraUrl) {
@@ -165,13 +189,37 @@
                 document.getElementById("cameraImage").classList.remove("d-none");
                 document.getElementById("cameraText").classList.add("d-none");
             }
+            setBadge("cameraStatus", !!data.cameraUrl);
         }
 
-        // 🔥 FIREBASE: read the data here. Remove the // in the lines below when Firebase is connected.
-        // The path "station" is only an example - use the name we create in the database.
-        // firebase.database().ref("station").on("value", function (snapshot) {
-        //     updateStats(snapshot.val());
-        // });
+        // Logout button
+        document.getElementById("logoutBtn").addEventListener("click", function () {
+            auth.signOut().then(function () {
+                window.location.href = "login.html";
+            });
+        });
+
+        // Firebase tells us here if a user is logged in or not.
+        // Only logged-in users can read the live data.
+        auth.onAuthStateChanged(function (user) {
+            if (user) {
+                // Logged in: show the logout button, hide the "please login" message
+                document.getElementById("loginNotice").classList.add("d-none");
+                document.getElementById("logoutBtn").classList.remove("d-none");
+
+                // Read the data from the database. The path "station" is the name of
+                // the folder in the database. It runs again every time the data changes.
+                firebase.database().ref("station").on("value", function (snapshot) {
+                    updateStats(snapshot.val());
+                }, function (error) {
+                    document.getElementById("statusText").textContent = "Could not read the data: " + error.message;
+                });
+            } else {
+                // Not logged in: show the "please login" message
+                document.getElementById("loginNotice").classList.remove("d-none");
+                document.getElementById("logoutBtn").classList.add("d-none");
+            }
+        });
     </script>
 </body>
 </html>
